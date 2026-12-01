@@ -1,0 +1,35 @@
+{
+  "_comment": "ILLUSTRATIVE EXAMPLE ONLY. Locators below are placeholders showing the required shape; they are not results for any real case. Replace them with ids taken from evidence/index.json of your own run.",
+  "answers": [
+    {
+      "id": "Q1",
+      "question": "What are the authors' affiliations?",
+      "answer": "Google Brain, Google Research, and the University of Toronto (one author).",
+      "confidence": "high",
+      "citations": [
+        {"locator": "[p1 p1b003]", "quote": "Google Research University of Toronto"}
+      ]
+    },
+    {
+      "id": "Q2",
+      "question": "Which optimizer and learning-rate schedule were used?",
+      "answer": "Adam with beta1 = 0.9, beta2 = 0.98, eps = 1e-9, and the inverse-square-root schedule lrate = d_model^{-0.5} * min(step_num^{-0.5}, step_num * warmup_steps^{-1.5}) with warmup_steps = 4000.",
+      "confidence": "high",
+      "citations": [
+        {"locator": "[p7 p7b088]", "quote": "We used the Adam optimizer"},
+        {"locator": "[p7 p7b089]", "quote": "warmup_steps = 4000"}
+      ],
+      "derivation": "Two passages combined: the optimizer sentence and the schedule formula above it."
+    },
+    {
+      "id": "Q6",
+      "question": "Does the paper report training time in GPU-hours?",
+      "answer": "not reported in this form: the paper describes the hardware and training duration but no GPU-hour figure was found; the section and table that would contain it are listed in `searched`.",
+      "confidence": "medium",
+      "citations": [
+        {"locator": "[p7 p7b092]", "quote": "Table 3"}
+      ],
+      "searched": ["§5 Training", "Table 3", "Appendix C"]
+    }
+  ]
+}

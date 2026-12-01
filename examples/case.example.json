@@ -1,0 +1,18 @@
+{
+  "case_id": "reading-01-example",
+  "task": "Read the paper and answer the questions in task.md. Every answer must cite page and block.",
+  "inputs": {
+    "pdf": "paper.pdf",
+    "task": "task.md"
+  },
+  "output_contract": {
+    "case_id": "string",
+    "summary": "string",
+    "answers": "list of {id, question, answer, citations[]}",
+    "evidence": "list of {claim, quote, locator, page, verified}",
+    "sections": "list of {id, level, title, page_start, page_end}",
+    "tables": "list of {id, page, rows, cols, caption}",
+    "status": "success | partial | refused",
+    "uncertainty": "list of warnings"
+  }
+}
