@@ -165,24 +165,43 @@ def grid_from_rules(drawings: list[dict], words: list[dict]
 # --------------------------------------------------------------------------- #
 
 def _find_tabular_region(lines: list[dict], body_size: float) -> list[list[dict]]:
-    """Group consecutive lines that look like table rows."""
+    """Group consecutive lines that look like table rows.
+
+    Two signals are accepted, because the layout layer may or may not have split
+    a visual row into per-cell fragments:
+
+    * a single line with >= 2 wide internal gaps (the row arrived whole), or
+    * a horizontal band containing >= 3 fragments at the same baseline (the row
+      arrived as separate cell runs, which is what the poppler/OCR paths give).
+    """
     rows: list[list[dict]] = []
-    for ln in lines:
-        gap_tokens = _gap_count(ln, body_size)
-        rows.append([ln, gap_tokens])
+    band: list[dict] = []
+    for ln in sorted(lines, key=lambda l: (l["bbox"][1], l["bbox"][0])):
+        if band and abs(ln["bbox"][1] - band[0]["bbox"][1]) <= body_size * 0.45:
+            band.append(ln)
+        else:
+            if band:
+                rows.append(band)
+            band = [ln]
+    if band:
+        rows.append(band)
+
+    tabular: list[list[dict]] = []
+    for row in rows:
+        if len(row) >= 3:
+            tabular.append(row)
+        elif row and _gap_count(row[0], body_size) >= 2:
+            tabular.append(row)
+
     regions: list[list[dict]] = []
     cur: list[dict] = []
-    for ln, n_gaps in rows:
-        if n_gaps >= 2:
-            if cur and ln["bbox"][1] - cur[-1]["bbox"][3] > body_size * 2.2:
-                if len(cur) >= 2:
-                    regions.append(cur)
-                cur = []
-            cur.append(ln)
-        else:
+    for row in tabular:
+        flat = [ln for ln in row]
+        if cur and row[0]["bbox"][1] - cur[-1]["bbox"][3] > body_size * 2.2:
             if len(cur) >= 2:
                 regions.append(cur)
             cur = []
+        cur.extend(flat)
     if len(cur) >= 2:
         regions.append(cur)
     return regions
@@ -398,19 +417,23 @@ def detect_tables(page: dict, paragraphs: list[dict], lines: list[dict],
 
     # geometric fallback only where no native table covers the region
     if not found:
+        page_w = float(page.get("w") or 612.0)
         for region in regions:
             geo = rows_from_region(region, body_size)
             if not geo:
                 continue
             grid = geo["grid"]
-            if len(grid) < 2 or geo["n_cols"] < 2:
+            if len(grid) < 3 or geo["n_cols"] < 3:
                 continue
             filled = sum(1 for r in grid for c in r if c.strip())
-            if filled < 4:
+            cells = len(grid) * max(1, geo["n_cols"])
+            if filled < 6 or filled / cells < 0.5:
                 continue
             bb = region[0]["bbox"]
             for ln in region[1:]:
                 bb = bbox_union(bb, ln["bbox"])
+            if (bb[2] - bb[0]) < page_w * 0.22:
+                continue
             found.append({"grid": grid, "bbox": [rnd(v) for v in bb],
                           "n_rows": len(grid), "n_cols": geo["n_cols"],
                           "source": "geometric-xcluster"})

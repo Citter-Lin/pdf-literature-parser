@@ -102,37 +102,59 @@ def _spans_to_text(spans: list[dict], stats: dict[str, Any]) -> str:
 
 
 def extract_lines(page: dict) -> list[dict]:
-    """Flatten a page's spans into line records with typographic attributes."""
+    """Flatten a page's spans into line records with typographic attributes.
+
+    A reader's "line" sometimes holds two visual columns at the same baseline
+    (poppler does this whenever its block analysis fails, and MuPDF does it on
+    some table pages).  Any span gap wider than ``2.2 x font size`` is treated as
+    a column break and the line is split there, because no orthographic word
+    spacing reaches that width.  Without this the page would look single-column
+    with pathologically long lines.
+    """
     out: list[dict] = []
+    # Only readers that may hand back one "line" holding several visual columns
+    # need the repair below.  MuPDF/pdfplumber already separate columns, and
+    # splitting their lines would shred table rows for no benefit.
+    repair = page.get("source") not in ("pymupdf", "pdfplumber")
     for blk in page.get("blocks", []):
         for ln in blk.get("lines", []):
             spans = [s for s in ln.get("spans", []) if s["text"].strip()]
             if not spans:
                 continue
-            stats: dict[str, Any] = {}
-            text = _spans_to_text(spans, stats)
-            text = squash(text) if not is_cjk(text) else re.sub(r"[ \t]+", " ", text).strip()
-            if not text:
-                continue
-            weights = [max(1, len(s["text"])) for s in spans]
-            size = sum(s["size"] * w for s, w in zip(spans, weights)) / sum(weights)
-            bold = any((s["flags"] & BOLD_FLAG) or re.search(r"bold|black|heavy|semib", s["font"], re.I)
-                       for s in spans)
-            italic = any((s["flags"] & ITALIC_FLAG) or re.search(r"italic|oblique", s["font"], re.I)
-                         for s in spans)
-            fonts = sorted({s["font"] for s in spans if s["font"]})
-            bad = any(s.get("bad_glyph") for s in spans)
             direction = tuple(ln.get("dir", (1, 0)) or (1, 0))
-            bb = ln.get("bbox") or [0, 0, 0, 0]
-            out.append({
-                "page": page["index"], "bbox": [rnd(v) for v in bb],
-                "text": text, "size": round(size, 2), "bold": bool(bold),
-                "italic": bool(italic), "font": fonts[0] if fonts else "",
-                "fonts": fonts, "dir": list(direction), "bad_glyph": bad,
-                "has_super": bool(stats.get("has_super")),
-                "has_sub": bool(stats.get("has_sub")),
-                "n_chars": len(text),
-            })
+            med = sorted(s["size"] for s in spans)[len(spans) // 2]
+            groups: list[list[dict]] = [[spans[0]]]
+            for prev, cur in zip(spans, spans[1:]):
+                gap = cur["bbox"][0] - prev["bbox"][2]
+                if repair and gap > max(med * 2.2, 14.0):
+                    groups.append([cur])
+                else:
+                    groups[-1].append(cur)
+            for grp in groups:
+                stats: dict[str, Any] = {}
+                text = _spans_to_text(grp, stats)
+                text = squash(text) if not is_cjk(text) else re.sub(r"[ \t]+", " ", text).strip()
+                if not text:
+                    continue
+                weights = [max(1, len(s["text"])) for s in grp]
+                size = sum(s["size"] * w for s, w in zip(grp, weights)) / sum(weights)
+                bold = any((s["flags"] & BOLD_FLAG) or re.search(r"bold|black|heavy|semib", s["font"], re.I)
+                           for s in grp)
+                italic = any((s["flags"] & ITALIC_FLAG) or re.search(r"italic|oblique", s["font"], re.I)
+                             for s in grp)
+                fonts = sorted({s["font"] for s in grp if s["font"]})
+                bad = any(s.get("bad_glyph") for s in grp)
+                bb = [min(s["bbox"][0] for s in grp), min(s["bbox"][1] for s in grp),
+                      max(s["bbox"][2] for s in grp), max(s["bbox"][3] for s in grp)]
+                out.append({
+                    "page": page["index"], "bbox": [rnd(v) for v in bb],
+                    "text": text, "size": round(size, 2), "bold": bool(bold),
+                    "italic": bool(italic), "font": fonts[0] if fonts else "",
+                    "fonts": fonts, "dir": list(direction), "bad_glyph": bad,
+                    "has_super": bool(stats.get("has_super")),
+                    "has_sub": bool(stats.get("has_sub")),
+                    "n_chars": len(text),
+                })
     return out
 
 
@@ -333,8 +355,29 @@ def detect_columns(lines: list[dict], page_w: float, body_size: float) -> dict[s
     bands = bands_for(cand)
     if _align_score(narrow, bands, cand) < 0.55:
         return single
+    # A real text column is (mostly) filled by its lines.  Table pages also
+    # produce tall white gaps between column groups, but their "lines" are short
+    # cells, so require both bands to be substantially filled before believing a
+    # split -- this is what keeps a single-column paper with wide tables from
+    # being reported as two-column.
+    if _column_fullness(narrow, bands) < 0.35:
+        return single
     return {"n": len(cand) + 1, "gutters": [[rnd(a), rnd(b)] for a, b in cand],
             "bands": [[rnd(a), rnd(b)] for a, b in bands], "content": [rnd(lo), rnd(hi)]}
+
+
+def _column_fullness(narrow: list[dict], bands: list[list[float]]) -> float:
+    """Smallest per-band fraction of lines that fill >= 55% of the band width."""
+    scores = []
+    for b0, b1 in bands:
+        w = max(1.0, b1 - b0)
+        sel = [l for l in narrow
+               if l["bbox"][0] >= b0 - 4 and l["bbox"][2] <= b1 + 4]
+        if len(sel) < 3:
+            return 0.0
+        full = sum(1 for l in sel if (l["bbox"][2] - l["bbox"][0]) >= w * 0.55)
+        scores.append(full / len(sel))
+    return min(scores) if scores else 0.0
 
 
 def _prune_gutters(cand: list[tuple[float, float]], lines: list[dict], bands_for
